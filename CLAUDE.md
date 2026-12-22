@@ -50,4 +50,8 @@ There is no test suite yet. When adding one, wire it into CMake with `ctest`.
 
 ## Git
 
-Work on a branch, not `main`, for anything beyond trivial changes.
+- Work on a branch, not `main`, for anything beyond trivial changes.
+- Never commit or push without asking first.
+- No AI attribution anywhere: no "Written by Claude", "Co-Authored-By"
+  trailers naming an AI model, "Generated with Claude Code" or similar, in
+  code, comments, commit messages or PR descriptions.

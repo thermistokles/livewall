@@ -4,7 +4,7 @@ Live wallpapers for Linux: GLSL shaders and video rendered behind your desktop.
 
 ## Status
 
-Early development. Nothing works yet.
+Early development. Milestone 1 (shader wallpaper on X11) is in progress.
 
 ## Roadmap
 
@@ -34,8 +34,14 @@ Video support will later also need `libmpv-dev`.
 ```sh
 cmake -S . -B build
 cmake --build build
-./build/livewall
+./build/livewall                        # built-in shader as the wallpaper
+./build/livewall shaders/plasma.frag    # your own shader
+./build/livewall --window shaders/plasma.frag  # in a normal window, for testing
 ```
+
+Shaders use the Shadertoy convention: define
+`void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use the uniforms
+`iResolution`, `iTime` and `iMouse`.
 
 For a debug build that catches memory errors:
 
