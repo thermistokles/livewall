@@ -1,0 +1,45 @@
+# livewall
+
+Live wallpapers for Linux: GLSL shaders and video rendered behind your desktop.
+
+## Status
+
+Early development. Nothing works yet.
+
+## Roadmap
+
+1. **X11 backend.** Create a window that the window manager treats as the
+   desktop (`_NET_WM_WINDOW_TYPE_DESKTOP`) and render a GLSL shader into it
+   with OpenGL.
+2. **Pause when hidden.** Stop rendering when a fullscreen or maximized window
+   covers the screen, when the screen is locked, or when running on battery.
+   Add a frame-rate cap.
+3. **Video.** Play looping video through libmpv with hardware decoding
+   (VA-API/NVDEC).
+4. **Configuration.** A config file and a small CLI (`livewall set <file>`).
+5. **Wayland.** Support wlroots compositors and KDE through `wlr-layer-shell`.
+6. **Later.** Multiple monitors, a settings GUI, GNOME Wayland through a
+   Shell extension.
+
+## Dependencies (Ubuntu/Debian)
+
+```sh
+sudo apt install build-essential cmake pkg-config libx11-dev libgl-dev
+```
+
+Video support will later also need `libmpv-dev`.
+
+## Building
+
+```sh
+cmake -S . -B build
+cmake --build build
+./build/livewall
+```
+
+For a debug build that catches memory errors:
+
+```sh
+cmake -S . -B build-asan -DLIVEWALL_SANITIZE=ON
+cmake --build build-asan
+```
