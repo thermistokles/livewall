@@ -5,9 +5,12 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace livewall {
 
@@ -42,13 +45,52 @@ struct DisplayDeleter {
     void operator()(Display *d) const { XCloseDisplay(d); }
 };
 
+// Other clients' windows can disappear at any moment, for example between reading
+// the client list and asking for a window's state. Xlib's default handler exits the
+// process on such errors, so this one ignores them and reports the rest.
+int on_x_error(Display *display, XErrorEvent *error) {
+    if (error->error_code == BadWindow || error->error_code == BadDrawable) {
+        return 0;
+    }
+    char text[256];
+    XGetErrorText(display, error->error_code, text, sizeof text);
+    std::fprintf(stderr, "livewall: X error: %s (request %d)\n", text,
+                 static_cast<int>(error->request_code));
+    return 0;
+}
+
+// Reads a 32-bit window property (ATOM, CARDINAL or WINDOW). Xlib returns those as
+// arrays of long. Empty if the property is missing or has another format.
+std::vector<unsigned long> read_property32(Display *d, Window w, Atom property, Atom type) {
+    Atom actual_type = None;
+    int actual_format = 0;
+    unsigned long count = 0;
+    unsigned long bytes_after = 0;
+    unsigned char *data = nullptr;
+    const int status = XGetWindowProperty(d, w, property, 0, 1024, False, type, &actual_type,
+                                          &actual_format, &count, &bytes_after, &data);
+    std::vector<unsigned long> values;
+    if (status == Success && data != nullptr && actual_type == type && actual_format == 32) {
+        const auto *longs = reinterpret_cast<const unsigned long *>(data);
+        values.assign(longs, longs + count);
+    }
+    if (data != nullptr) {
+        XFree(data);
+    }
+    return values;
+}
+
+constexpr unsigned long kAllDesktops = 0xFFFFFFFF;
+
 } // namespace
 
 struct X11Backend::Impl {
     std::unique_ptr<Display, DisplayDeleter> display;
     int screen = 0;
     Window window = 0;
+    Window root = 0;
     Colormap colormap = 0;
+    int (*previous_error_handler)(Display *, XErrorEvent *) = nullptr;
     GLXContext context = nullptr;
     Atom wm_delete = 0;
     Size size;
@@ -82,6 +124,7 @@ X11Backend::X11Backend(const BackendOptions &options) : impl_(std::make_unique<I
     }
     Display *d = s.display.get();
     s.screen = DefaultScreen(d);
+    s.previous_error_handler = XSetErrorHandler(on_x_error);
 
     const int fb_attribs[] = {GLX_X_RENDERABLE,
                               True,
@@ -114,6 +157,7 @@ X11Backend::X11Backend(const BackendOptions &options) : impl_(std::make_unique<I
     }
 
     Window root = RootWindow(d, s.screen);
+    s.root = root;
     if (options.windowed) {
         s.size = options.windowed_size;
     } else {
@@ -189,6 +233,8 @@ X11Backend::~X11Backend() {
     if (s.colormap != 0) {
         XFreeColormap(d, s.colormap);
     }
+    XSync(d, False);
+    XSetErrorHandler(s.previous_error_handler);
 }
 
 bool X11Backend::process_events() {
@@ -233,5 +279,110 @@ void X11Backend::pointer(float &x, float &y) const {
 }
 
 void X11Backend::swap_buffers() { glXSwapBuffers(impl_->display.get(), impl_->window); }
+
+Rect X11Backend::screen_rect() const {
+    const Impl &s = *impl_;
+    int x = 0;
+    int y = 0;
+    Window child = 0;
+    XTranslateCoordinates(s.display.get(), s.window, s.root, 0, 0, &x, &y, &child);
+    return {x, y, s.size.width, s.size.height};
+}
+
+Rect X11Backend::work_area() const {
+    const Impl &s = *impl_;
+    Display *d = s.display.get();
+    const Rect screen = screen_rect();
+    // _NET_WORKAREA holds x, y, width, height for each virtual desktop.
+    const std::vector<unsigned long> areas =
+        read_property32(d, s.root, s.atom("_NET_WORKAREA"), XA_CARDINAL);
+    const std::vector<unsigned long> current =
+        read_property32(d, s.root, s.atom("_NET_CURRENT_DESKTOP"), XA_CARDINAL);
+    const std::size_t desktop = current.empty() ? 0 : current[0];
+    if (areas.size() < (desktop + 1) * 4) {
+        return screen;
+    }
+    const unsigned long *a = &areas[desktop * 4];
+    const int x0 = std::max(screen.x, static_cast<int>(a[0]));
+    const int y0 = std::max(screen.y, static_cast<int>(a[1]));
+    const int x1 = std::min(screen.x + screen.width, static_cast<int>(a[0] + a[2]));
+    const int y1 = std::min(screen.y + screen.height, static_cast<int>(a[1] + a[3]));
+    if (x1 <= x0 || y1 <= y0) {
+        return screen;
+    }
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
+std::vector<CoveringWindow> X11Backend::covering_windows() const {
+    const Impl &s = *impl_;
+    Display *d = s.display.get();
+    const Atom net_wm_state = s.atom("_NET_WM_STATE");
+    const Atom state_fullscreen = s.atom("_NET_WM_STATE_FULLSCREEN");
+    const Atom state_max_horz = s.atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    const Atom state_max_vert = s.atom("_NET_WM_STATE_MAXIMIZED_VERT");
+    const Atom state_hidden = s.atom("_NET_WM_STATE_HIDDEN");
+    const Atom net_wm_desktop = s.atom("_NET_WM_DESKTOP");
+    const Atom net_frame_extents = s.atom("_NET_FRAME_EXTENTS");
+
+    const std::vector<unsigned long> clients =
+        read_property32(d, s.root, s.atom("_NET_CLIENT_LIST"), XA_WINDOW);
+    const std::vector<unsigned long> current =
+        read_property32(d, s.root, s.atom("_NET_CURRENT_DESKTOP"), XA_CARDINAL);
+
+    std::vector<CoveringWindow> result;
+    for (unsigned long id : clients) {
+        const auto w = static_cast<Window>(id);
+        if (w == s.window) {
+            continue;
+        }
+
+        // Skip windows on other virtual desktops.
+        const std::vector<unsigned long> desktop =
+            read_property32(d, w, net_wm_desktop, XA_CARDINAL);
+        if (!desktop.empty() && !current.empty() && desktop[0] != kAllDesktops &&
+            desktop[0] != current[0]) {
+            continue;
+        }
+
+        bool fullscreen = false;
+        bool max_horz = false;
+        bool max_vert = false;
+        bool hidden = false;
+        for (unsigned long atom : read_property32(d, w, net_wm_state, XA_ATOM)) {
+            fullscreen |= atom == state_fullscreen;
+            max_horz |= atom == state_max_horz;
+            max_vert |= atom == state_max_vert;
+            hidden |= atom == state_hidden; // Minimized.
+        }
+        if (hidden || !(fullscreen || (max_horz && max_vert))) {
+            continue;
+        }
+
+        XWindowAttributes attrs{};
+        if (XGetWindowAttributes(d, w, &attrs) == 0 || attrs.map_state != IsViewable) {
+            continue;
+        }
+        // Client windows sit inside the window manager's frames, so attrs.x/y are
+        // relative to the frame. Translate to root coordinates.
+        int x = 0;
+        int y = 0;
+        Window child = 0;
+        if (XTranslateCoordinates(d, w, s.root, 0, 0, &x, &y, &child) == 0) {
+            continue;
+        }
+        Rect rect{x, y, attrs.width, attrs.height};
+        // Add the title bar and borders the window manager draws around the client.
+        const std::vector<unsigned long> frame =
+            read_property32(d, w, net_frame_extents, XA_CARDINAL);
+        if (frame.size() == 4) { // left, right, top, bottom
+            const auto left = static_cast<int>(frame[0]);
+            const auto top = static_cast<int>(frame[2]);
+            rect = {rect.x - left, rect.y - top, rect.width + left + static_cast<int>(frame[1]),
+                    rect.height + top + static_cast<int>(frame[3])};
+        }
+        result.push_back({rect, fullscreen ? WindowState::Fullscreen : WindowState::Maximized});
+    }
+    return result;
+}
 
 } // namespace livewall

@@ -5,14 +5,16 @@ Guidance for Claude Code when working in this repository.
 ## Project
 
 livewall renders live wallpapers (GLSL shaders, later looping video) behind the
-Linux desktop. It is in early development: `src/main.cpp` only prints the
-version. See the roadmap in [README.md](README.md) for milestone order; work on
-milestones in that order unless told otherwise.
+Linux desktop. It is in early development: on X11 it renders a shader as the
+wallpaper and pauses behind fullscreen or maximized windows. See the roadmap in
+[README.md](README.md) for milestone order; work on milestones in that order
+unless told otherwise.
 
 ## Build and run
 
 ```sh
 cmake -S . -B build && cmake --build build && ./build/livewall
+./build/livewall --window -v shaders/plasma.frag   # test in a normal window, log pauses
 ```
 
 Sanitizer build (use it when touching memory-sensitive code):
@@ -21,7 +23,14 @@ Sanitizer build (use it when touching memory-sensitive code):
 cmake -S . -B build-asan -DLIVEWALL_SANITIZE=ON && cmake --build build-asan
 ```
 
-There is no test suite yet. When adding one, wire it into CMake with `ctest`.
+Tests: `ctest --test-dir build --output-on-failure`. Tests are plain executables
+(no framework) under `tests/`, registered with `add_test` in CMakeLists.txt.
+Logic that can be tested without a display belongs in `livewall_core`, the
+platform-independent library the program and the tests both link.
+
+The X11 code needs a real session to test. When checking window-manager
+behaviour, use test windows you open yourself (for example `xclock`), never the
+user's own windows.
 
 ## Code conventions
 
@@ -36,17 +45,37 @@ There is no test suite yet. When adding one, wire it into CMake with `ctest`.
 - New dependencies go through `find_package`/`pkg-config` in CMakeLists.txt,
   and the apt install line in README.md must be updated to match.
 
-## Architecture (planned)
+## Architecture
 
-- **Backend**: creates a `_NET_WM_WINDOW_TYPE_DESKTOP` window (X11) or a
-  `wlr-layer-shell` background surface (Wayland).
-- **Renderer**: OpenGL; shader wallpapers get Shadertoy-style uniforms
-  (`iTime`, `iResolution`, `iMouse`).
-- **Power policy**: pause when a fullscreen/maximized window covers the screen,
-  the session is locked, or on battery; frame-rate cap.
+Built:
+
+- **X11 backend** ([src/x11_backend.cpp](src/x11_backend.cpp)): a
+  `_NET_WM_WINDOW_TYPE_DESKTOP` window over the root window with an OpenGL 3.3
+  core GLX context, vsync when available. Also reads EWMH hints
+  (`_NET_CLIENT_LIST`, `_NET_WM_STATE`, `_NET_WORKAREA`, `_NET_FRAME_EXTENTS`)
+  to report fullscreen and maximized windows. Installs an X error handler that
+  ignores `BadWindow`, since other clients' windows can vanish mid-query.
+- **Shader renderer** ([src/shader_renderer.cpp](src/shader_renderer.cpp)):
+  wraps the user's `mainImage()` with `iResolution`, `iTime`, `iMouse` and draws
+  one full-screen triangle. GL entry points come straight from libGL
+  (`GL_GLEXT_PROTOTYPES`); there is no loader yet.
+- **Pause policy** ([src/pause_policy.cpp](src/pause_policy.cpp), in
+  `livewall_core`): pauses when fullscreen/maximized windows cover at least 95%
+  of the work area (the screen minus panels and docks). Coverage is an area
+  union, so multiple monitors work without XRandR: one maximized window on one
+  of two monitors does not pause. `main.cpp` checks every 250 ms and freezes
+  `iTime` while paused.
+
+Planned, in roadmap order:
+
+- **Power policy, rest**: pause when the session is locked or on battery;
+  frame-rate cap.
 - **Video**: libmpv with hardware decoding.
 - **Config + CLI**: config file and `livewall set <file>`.
-- **Settings GUI**: later; UI mockups are being designed before implementation.
+- **Wayland backend**: `wlr-layer-shell` background surface.
+- **Settings GUI**: GTK4 + libadwaita (gtkmm-4). The UI mockup (Library,
+  Performance and tray screens) is a Claude design canvas:
+  https://claude.ai/artifact/BfRXLGxGJJtHJVwt6JvM4y
 
 ## Git
 
