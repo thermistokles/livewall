@@ -4,7 +4,8 @@ Live wallpapers for Linux: GLSL shaders and video rendered behind your desktop.
 
 ## Status
 
-Early development. Nothing works yet.
+Early development. On X11, shaders render as the wallpaper and pause behind
+fullscreen or maximized windows.
 
 ## Roadmap
 
@@ -34,8 +35,19 @@ Video support will later also need `libmpv-dev`.
 ```sh
 cmake -S . -B build
 cmake --build build
-./build/livewall
+./build/livewall                        # built-in shader as the wallpaper
+./build/livewall shaders/plasma.frag    # your own shader
+./build/livewall --window shaders/plasma.frag  # in a normal window, for testing
+ctest --test-dir build                  # run the tests
 ```
+
+Rendering pauses while fullscreen or maximized windows hide the wallpaper.
+Turn that off with `--no-pause-fullscreen` or `--no-pause-maximized`; add `-v`
+to see when it pauses and resumes. `livewall --help` lists all options.
+
+Shaders use the Shadertoy convention: define
+`void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use the uniforms
+`iResolution`, `iTime` and `iMouse`.
 
 For a debug build that catches memory errors:
 

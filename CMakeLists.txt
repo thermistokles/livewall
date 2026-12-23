@@ -14,19 +14,42 @@ option(LIVEWALL_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanit
 
 # Milestone 1: an X11 desktop window with an OpenGL shader rendered into it.
 find_package(X11 REQUIRED)
-find_package(OpenGL REQUIRED COMPONENTS OpenGL GLX)
+find_package(OpenGL REQUIRED) # libGL provides both GL and GLX
+
+# Platform-independent logic, shared by the program and the tests.
+add_library(livewall_core STATIC
+  src/pause_policy.cpp
+)
+target_include_directories(livewall_core PUBLIC src)
+target_compile_options(livewall_core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(livewall
   src/main.cpp
+  src/shader_renderer.cpp
+  src/x11_backend.cpp
 )
 
 target_compile_definitions(livewall PRIVATE LIVEWALL_VERSION="${PROJECT_VERSION}")
 target_compile_options(livewall PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(livewall PRIVATE X11::X11 OpenGL::GL OpenGL::GLX)
+target_link_libraries(livewall PRIVATE livewall_core X11::X11 OpenGL::GL)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(pause_policy_test tests/pause_policy_test.cpp)
+  target_link_libraries(pause_policy_test PRIVATE livewall_core)
+  target_compile_options(pause_policy_test PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME pause_policy COMMAND pause_policy_test)
+endif()
 
 if(LIVEWALL_SANITIZE)
-  target_compile_options(livewall PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  foreach(target livewall livewall_core)
+    target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  endforeach()
   target_link_options(livewall PRIVATE -fsanitize=address,undefined)
+  if(BUILD_TESTING)
+    target_compile_options(pause_policy_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(pause_policy_test PRIVATE -fsanitize=address,undefined)
+  endif()
 endif()
 
 install(TARGETS livewall RUNTIME DESTINATION bin)
