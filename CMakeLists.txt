@@ -18,6 +18,7 @@ find_package(OpenGL REQUIRED) # libGL provides both GL and GLX
 
 # Platform-independent logic, shared by the program and the tests.
 add_library(livewall_core STATIC
+  src/frame_pacer.cpp
   src/pause_policy.cpp
 )
 target_include_directories(livewall_core PUBLIC src)
@@ -35,10 +36,12 @@ target_link_libraries(livewall PRIVATE livewall_core X11::X11 OpenGL::GL)
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(pause_policy_test tests/pause_policy_test.cpp)
-  target_link_libraries(pause_policy_test PRIVATE livewall_core)
-  target_compile_options(pause_policy_test PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME pause_policy COMMAND pause_policy_test)
+  foreach(name frame_pacer pause_policy)
+    add_executable(${name}_test tests/${name}_test.cpp)
+    target_link_libraries(${name}_test PRIVATE livewall_core)
+    target_compile_options(${name}_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME ${name} COMMAND ${name}_test)
+  endforeach()
 endif()
 
 if(LIVEWALL_SANITIZE)
@@ -47,8 +50,10 @@ if(LIVEWALL_SANITIZE)
   endforeach()
   target_link_options(livewall PRIVATE -fsanitize=address,undefined)
   if(BUILD_TESTING)
-    target_compile_options(pause_policy_test PRIVATE -fsanitize=address,undefined)
-    target_link_options(pause_policy_test PRIVATE -fsanitize=address,undefined)
+    foreach(target frame_pacer_test pause_policy_test)
+      target_compile_options(${target} PRIVATE -fsanitize=address,undefined)
+      target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endforeach()
   endif()
 endif()
 

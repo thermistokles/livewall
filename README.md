@@ -45,6 +45,10 @@ Rendering pauses while fullscreen or maximized windows hide the wallpaper.
 Turn that off with `--no-pause-fullscreen` or `--no-pause-maximized`; add `-v`
 to see when it pauses and resumes. `livewall --help` lists all options.
 
+Rendering is capped at 30 frames per second to keep GPU use low. Change that
+with `--fps N`; `--fps 0` removes the cap and follows the display's refresh rate.
+Animations run at the same speed either way.
+
 Shaders use the Shadertoy convention: define
 `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use the uniforms
 `iResolution`, `iTime` and `iMouse`.

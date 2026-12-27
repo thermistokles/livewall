@@ -3,11 +3,14 @@
 // On X11, opens a desktop-type window behind all others and renders a GLSL
 // shader into it, pausing while fullscreen or maximized windows hide it.
 
+#include "frame_pacer.hpp"
 #include "pause_policy.hpp"
 #include "shader_renderer.hpp"
 #include "x11_backend.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -17,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 
 #ifndef LIVEWALL_VERSION
@@ -31,6 +35,10 @@ using Clock = std::chrono::steady_clock;
 // longest delay before rendering resumes once it is visible again.
 constexpr auto kPauseCheckInterval = std::chrono::milliseconds(250);
 
+// Slow ambient motion looks fine at 30, at half the work of a 60 Hz display or less.
+constexpr int kDefaultFps = 30;
+constexpr int kMaxFps = 1000;
+
 std::atomic<bool> g_quit{false};
 
 void on_signal(int) { g_quit = true; }
@@ -42,12 +50,26 @@ void print_usage(const char *argv0) {
                 "With no shader file, a built-in one is used.\n"
                 "\n"
                 "  --window                 open an ordinary window instead (for testing)\n"
+                "  --fps N                  draw at most N frames per second (default %d);\n"
+                "                           0 removes the cap and follows the display\n"
                 "  --no-pause-fullscreen    keep rendering behind fullscreen windows\n"
                 "  --no-pause-maximized     keep rendering behind maximized windows\n"
                 "  -v, --verbose            report when rendering pauses and resumes\n"
                 "  --version                print the version and exit\n"
                 "  -h, --help               show this help\n",
-                argv0);
+                argv0, kDefaultFps);
+}
+
+// Parses a whole number from 0 to kMaxFps; returns false for anything else.
+bool parse_fps(const char *text, int &fps) {
+    const char *end = text + std::strlen(text);
+    int value = 0;
+    const auto [stop, error] = std::from_chars(text, end, value);
+    if (error != std::errc{} || stop != end || value < 0 || value > kMaxFps) {
+        return false;
+    }
+    fps = value;
+    return true;
 }
 
 std::string read_file(const char *path) {
@@ -89,6 +111,7 @@ class ShaderClock {
 int main(int argc, char **argv) {
     livewall::BackendOptions backend_options;
     livewall::PauseOptions pause_options;
+    int fps = kDefaultFps;
     bool verbose = false;
     const char *shader_path = nullptr;
 
@@ -96,6 +119,12 @@ int main(int argc, char **argv) {
         const char *arg = argv[i];
         if (std::strcmp(arg, "--window") == 0) {
             backend_options.windowed = true;
+        } else if (std::strcmp(arg, "--fps") == 0) {
+            if (i + 1 >= argc || !parse_fps(argv[++i], fps)) {
+                std::fprintf(stderr, "livewall: --fps needs a whole number from 0 to %d\n",
+                             kMaxFps);
+                return 2;
+            }
         } else if (std::strcmp(arg, "--no-pause-fullscreen") == 0) {
             pause_options.on_fullscreen = false;
         } else if (std::strcmp(arg, "--no-pause-maximized") == 0) {
@@ -131,6 +160,7 @@ int main(int argc, char **argv) {
         livewall::X11Backend backend(backend_options);
         livewall::ShaderRenderer renderer(source);
 
+        livewall::FramePacer pacer(fps);
         ShaderClock shader_clock;
         livewall::PauseReason pause = livewall::PauseReason::None;
         Clock::time_point next_check = Clock::now();
@@ -160,6 +190,13 @@ int main(int argc, char **argv) {
                 std::this_thread::sleep_until(next_check);
                 continue;
             }
+
+            if (pacer.next_frame() > now) {
+                // Too early for another frame. Wake for the pause check if that comes first.
+                std::this_thread::sleep_until(std::min(pacer.next_frame(), next_check));
+                continue;
+            }
+            pacer.frame_started(now);
 
             const livewall::Size size = backend.size();
             float mouse_x = 0.0f;

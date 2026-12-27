@@ -65,11 +65,13 @@ Built:
   union, so multiple monitors work without XRandR: one maximized window on one
   of two monitors does not pause. `main.cpp` checks every 250 ms and freezes
   `iTime` while paused.
+- **Frame pacer** ([src/frame_pacer.cpp](src/frame_pacer.cpp), in
+  `livewall_core`): computes frame deadlines for `--fps` (default 30, 0 = no
+  cap); `main.cpp` does the sleeping. Vsync stays on regardless.
 
 Planned, in roadmap order:
 
-- **Power policy, rest**: pause when the session is locked or on battery;
-  frame-rate cap.
+- **Power policy, rest**: pause when the session is locked or on battery.
 - **Video**: libmpv with hardware decoding.
 - **Config + CLI**: config file and `livewall set <file>`.
 - **Wayland backend**: `wlr-layer-shell` background surface.
