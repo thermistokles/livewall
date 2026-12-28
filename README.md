@@ -4,8 +4,8 @@ Live wallpapers for Linux: GLSL shaders and video rendered behind your desktop.
 
 ## Status
 
-Early development. On X11, shaders render as the wallpaper and pause behind
-fullscreen or maximized windows.
+Early development. On X11, shaders and looping videos render as the wallpaper and
+pause behind fullscreen or maximized windows.
 
 ## Roadmap
 
@@ -25,10 +25,8 @@ fullscreen or maximized windows.
 ## Dependencies (Ubuntu/Debian)
 
 ```sh
-sudo apt install build-essential cmake pkg-config libx11-dev libgl-dev
+sudo apt install build-essential cmake pkg-config libx11-dev libgl-dev libmpv-dev
 ```
-
-Video support will later also need `libmpv-dev`.
 
 ## Building
 
@@ -37,6 +35,7 @@ cmake -S . -B build
 cmake --build build
 ./build/livewall                        # built-in shader as the wallpaper
 ./build/livewall shaders/plasma.frag    # your own shader
+./build/livewall ~/Videos/waves.mp4     # a looping video
 ./build/livewall --window shaders/plasma.frag  # in a normal window, for testing
 ctest --test-dir build                  # run the tests
 ```
@@ -48,6 +47,12 @@ to see when it pauses and resumes. `livewall --help` lists all options.
 Rendering is capped at 30 frames per second to keep GPU use low. Change that
 with `--fps N`; `--fps 0` removes the cap and follows the display's refresh rate.
 Animations run at the same speed either way.
+
+Files with a video extension (`.mp4`, `.webm`, `.mkv` and so on) play as video;
+anything else is read as a shader. Videos loop without sound and fill the screen,
+cropping whatever does not fit. The frame cap applies to them too, so use
+`--fps 60` or `--fps 0` to see every frame of a 60 fps video. Hardware decoding is
+used when available; `-v` shows which decoder was chosen.
 
 Shaders use the Shadertoy convention: define
 `void mainImage(out vec4 fragColor, in vec2 fragCoord)` and use the uniforms
