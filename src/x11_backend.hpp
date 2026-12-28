@@ -35,6 +35,9 @@ class X11Backend {
 
     void swap_buffers();
 
+    // Looks up an OpenGL function by name, for libraries that load their own.
+    static void *gl_proc_address(const char *name);
+
     // The area the wallpaper covers, in root-window coordinates.
     Rect screen_rect() const;
 

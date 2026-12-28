@@ -280,6 +280,10 @@ void X11Backend::pointer(float &x, float &y) const {
 
 void X11Backend::swap_buffers() { glXSwapBuffers(impl_->display.get(), impl_->window); }
 
+void *X11Backend::gl_proc_address(const char *name) {
+    return reinterpret_cast<void *>(glXGetProcAddressARB(reinterpret_cast<const GLubyte *>(name)));
+}
+
 Rect X11Backend::screen_rect() const {
     const Impl &s = *impl_;
     int x = 0;

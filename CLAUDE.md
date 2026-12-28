@@ -4,9 +4,9 @@ Guidance for Claude Code when working in this repository.
 
 ## Project
 
-livewall renders live wallpapers (GLSL shaders, later looping video) behind the
-Linux desktop. It is in early development: on X11 it renders a shader as the
-wallpaper and pauses behind fullscreen or maximized windows. See the roadmap in
+livewall renders live wallpapers (GLSL shaders and looping video) behind the
+Linux desktop. It is in early development: on X11 it renders a shader or a
+looping video as the wallpaper and pauses behind fullscreen or maximized windows. See the roadmap in
 [README.md](README.md) for milestone order; work on milestones in that order
 unless told otherwise.
 
@@ -59,12 +59,20 @@ Built:
   wraps the user's `mainImage()` with `iResolution`, `iTime`, `iMouse` and draws
   one full-screen triangle. GL entry points come straight from libGL
   (`GL_GLEXT_PROTOTYPES`); there is no loader yet.
+- **Video player** ([src/video_player.cpp](src/video_player.cpp)): libmpv's
+  OpenGL render API with `hwdec=auto-safe`, muted, looping, cropped to fill. mpv
+  decodes and keeps time on its own threads and signals new frames; `main.cpp`
+  draws only when one is ready. The render thread must not make synchronous mpv
+  calls after setup (use the `_async` ones). NVDEC frames stay on the GPU; mpv
+  needs EGL for the same with VA-API, so under GLX that copies frames through RAM.
+- **Media kind** ([src/media_kind.cpp](src/media_kind.cpp), in `livewall_core`):
+  picks video or shader by file extension; unknown extensions are shaders.
 - **Pause policy** ([src/pause_policy.cpp](src/pause_policy.cpp), in
   `livewall_core`): pauses when fullscreen/maximized windows cover at least 95%
   of the work area (the screen minus panels and docks). Coverage is an area
   union, so multiple monitors work without XRandR: one maximized window on one
   of two monitors does not pause. `main.cpp` checks every 250 ms and freezes
-  `iTime` while paused.
+  `iTime`, or pauses mpv, while paused.
 - **Frame pacer** ([src/frame_pacer.cpp](src/frame_pacer.cpp), in
   `livewall_core`): computes frame deadlines for `--fps` (default 30, 0 = no
   cap); `main.cpp` does the sleeping. Vsync stays on regardless.
@@ -72,7 +80,6 @@ Built:
 Planned, in roadmap order:
 
 - **Power policy, rest**: pause when the session is locked or on battery.
-- **Video**: libmpv with hardware decoding.
 - **Config + CLI**: config file and `livewall set <file>`.
 - **Wayland backend**: `wlr-layer-shell` background surface.
 - **Settings GUI**: GTK4 + libadwaita (gtkmm-4). The UI mockup (Library,

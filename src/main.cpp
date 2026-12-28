@@ -1,11 +1,13 @@
 // livewall: live wallpapers for Linux.
 //
 // On X11, opens a desktop-type window behind all others and renders a GLSL
-// shader into it, pausing while fullscreen or maximized windows hide it.
+// shader or a looping video into it, pausing while fullscreen or maximized windows hide it.
 
 #include "frame_pacer.hpp"
+#include "media_kind.hpp"
 #include "pause_policy.hpp"
 #include "shader_renderer.hpp"
+#include "video_player.hpp"
 #include "x11_backend.hpp"
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -44,17 +47,19 @@ std::atomic<bool> g_quit{false};
 void on_signal(int) { g_quit = true; }
 
 void print_usage(const char *argv0) {
-    std::printf("Usage: %s [options] [shader.frag]\n"
+    std::printf("Usage: %s [options] [file]\n"
                 "\n"
-                "Renders a Shadertoy-style GLSL shader as the desktop wallpaper.\n"
-                "With no shader file, a built-in one is used.\n"
+                "Shows a Shadertoy-style GLSL shader or a looping, muted video as the\n"
+                "desktop wallpaper. Files with a video extension (.mp4, .webm, .mkv, ...)\n"
+                "play as video; anything else is read as a shader. With no file, a\n"
+                "built-in shader is used.\n"
                 "\n"
                 "  --window                 open an ordinary window instead (for testing)\n"
                 "  --fps N                  draw at most N frames per second (default %d);\n"
                 "                           0 removes the cap and follows the display\n"
                 "  --no-pause-fullscreen    keep rendering behind fullscreen windows\n"
                 "  --no-pause-maximized     keep rendering behind maximized windows\n"
-                "  -v, --verbose            report when rendering pauses and resumes\n"
+                "  -v, --verbose            report pauses, resumes and the video decoder\n"
                 "  --version                print the version and exit\n"
                 "  -h, --help               show this help\n",
                 argv0, kDefaultFps);
@@ -113,7 +118,7 @@ int main(int argc, char **argv) {
     livewall::PauseOptions pause_options;
     int fps = kDefaultFps;
     bool verbose = false;
-    const char *shader_path = nullptr;
+    const char *path = nullptr;
 
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
@@ -141,10 +146,10 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "livewall: unknown option %s\n", arg);
             print_usage(argv[0]);
             return 2;
-        } else if (shader_path == nullptr) {
-            shader_path = arg;
+        } else if (path == nullptr) {
+            path = arg;
         } else {
-            std::fprintf(stderr, "livewall: only one shader file can be given\n");
+            std::fprintf(stderr, "livewall: only one file can be given\n");
             return 2;
         }
     }
@@ -153,19 +158,38 @@ int main(int argc, char **argv) {
     std::signal(SIGTERM, on_signal);
 
     try {
-        const std::string source = shader_path != nullptr
-                                       ? read_file(shader_path)
-                                       : std::string(livewall::ShaderRenderer::default_shader());
+        const bool is_video =
+            path != nullptr && livewall::media_kind(path) == livewall::MediaKind::Video;
+        std::string shader_source;
+        if (!is_video) {
+            shader_source =
+                path != nullptr ? read_file(path) : livewall::ShaderRenderer::default_shader();
+        }
 
         livewall::X11Backend backend(backend_options);
-        livewall::ShaderRenderer renderer(source);
+        // Exactly one of these is used. Both need the backend's OpenGL context.
+        std::optional<livewall::ShaderRenderer> shader;
+        std::optional<livewall::VideoPlayer> video;
+        if (is_video) {
+            livewall::VideoOptions video_options;
+            video_options.gl_proc_address = livewall::X11Backend::gl_proc_address;
+            video_options.verbose = verbose;
+            video.emplace(path, video_options);
+        } else {
+            shader.emplace(shader_source);
+        }
 
         livewall::FramePacer pacer(fps);
         ShaderClock shader_clock;
         livewall::PauseReason pause = livewall::PauseReason::None;
         Clock::time_point next_check = Clock::now();
+        livewall::Size drawn_size;
 
         while (!g_quit && backend.process_events()) {
+            if (video) {
+                video->process_events();
+            }
+
             const Clock::time_point now = Clock::now();
             if (now >= next_check) {
                 next_check = now + kPauseCheckInterval;
@@ -181,7 +205,11 @@ int main(int argc, char **argv) {
                         }
                     }
                     pause = reason;
-                    shader_clock.set_paused(pause != livewall::PauseReason::None, now);
+                    const bool paused = pause != livewall::PauseReason::None;
+                    shader_clock.set_paused(paused, now);
+                    if (video) {
+                        video->set_paused(paused);
+                    }
                 }
             }
 
@@ -196,14 +224,26 @@ int main(int argc, char **argv) {
                 std::this_thread::sleep_until(std::min(pacer.next_frame(), next_check));
                 continue;
             }
-            pacer.frame_started(now);
 
+            // A video only needs drawing for a new frame, or when the window was resized.
             const livewall::Size size = backend.size();
-            float mouse_x = 0.0f;
-            float mouse_y = 0.0f;
-            backend.pointer(mouse_x, mouse_y);
+            const bool resized = size.width != drawn_size.width || size.height != drawn_size.height;
+            if (video && !video->frame_ready() && !resized) {
+                video->wait_for_frame(next_check);
+                continue;
+            }
+            pacer.frame_started(now);
+            drawn_size = size;
 
-            renderer.render(size.width, size.height, shader_clock.seconds(now), mouse_x, mouse_y);
+            if (video) {
+                video->render(size.width, size.height);
+            } else {
+                float mouse_x = 0.0f;
+                float mouse_y = 0.0f;
+                backend.pointer(mouse_x, mouse_y);
+                shader->render(size.width, size.height, shader_clock.seconds(now), mouse_x,
+                               mouse_y);
+            }
             backend.swap_buffers(); // Blocks on vblank when swap control is available.
         }
     } catch (const std::exception &e) {
